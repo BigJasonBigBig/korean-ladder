@@ -468,3 +468,21 @@ td.m { font-family: var(--mono); font-size: 13px; color: var(--ai); white-space:
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* ✍️ 描紅練習 */
+.tr-entry { display: block; text-decoration: none; color: inherit; margin-bottom: 10px; border-color: var(--lv); background: var(--lv-s); }
+.tr-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 10px; }
+.tr-head .spks { flex-wrap: wrap; justify-content: flex-end; }
+.tr-big { font: 700 32px var(--kr); color: var(--lv); line-height: 1.2; }
+.tr-pad { position: relative; background: var(--card); border: 2px solid var(--line); border-radius: 18px; overflow: hidden; max-width: 460px; margin: 0 auto; }
+.tr-pad.wide { max-width: 820px; }
+#trc { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; color: var(--lv); -webkit-user-select: none; user-select: none; }
+.tr-cnt, .tr-best { position: absolute; top: 8px; font-size: 12px; pointer-events: none; }
+.tr-cnt { left: 12px; color: var(--mute); }
+.tr-best { right: 12px; color: var(--ok); font-weight: 700; }
+.tr-msg { min-height: 52px; text-align: center; margin: 8px 0; font-weight: 600; line-height: 1.4; }
+.tr-bar { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 460px; margin: 0 auto; }
+.tr-chips { display: flex; gap: 6px; overflow-x: auto; padding: 12px 2px 6px; scrollbar-width: thin; }
+.tr-chips button { flex: none; min-width: 44px; height: 42px; padding: 0 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font: 600 17px var(--kr); cursor: pointer; }
+.tr-chips button.on { border-color: var(--lv); background: var(--lv-s); color: var(--lv); }
+.tr-chips button.done::after { content: "✓"; font: 700 11px var(--sans); color: var(--ok); margin-left: 3px; }

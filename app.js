@@ -27,7 +27,7 @@
     lv: 'T1', dir: 'kz', nc: 15, vg: 'f', vn: '',
     rate: 0.92, autoPlay: true, theme: 'auto'
   });
-  const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {} });
+  const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {}, tr: {} });
 
   let S = DEF_STATE();
   try {
@@ -41,6 +41,7 @@
       if (typeof S.wrong !== 'object' || !S.wrong) S.wrong = {};
       if (typeof S.gd !== 'object' || !S.gd) S.gd = {};
       if (typeof S.days !== 'object' || !S.days) S.days = {};
+      if (typeof S.tr !== 'object' || !S.tr) S.tr = {};
     }
   } catch (_) {}
 
@@ -359,6 +360,7 @@
           <button type="button" class="btn ai" data-startq="dict">⌨️ ${LV_NAME[l]} 韓文聽寫</button>
           <a class="btn" href="#words">${LV_NAME[l]} 單字表</a>
           <a class="btn" href="#grammar">${LV_NAME[l]} 文法句型</a>
+          <a class="btn ai" href="#trace" style="grid-column:1/-1">✍️ 描紅練習（四十音＋單字，含發音）</a>
         </div>
       </section>
       <section class="note">
@@ -747,6 +749,284 @@
     ['ㅞ', 'we', '웨', '複合母音'], ['ㅟ', 'wi', '위', '複合母音'], ['ㅢ', 'ui', '의', '複合母音']
   ];
 
+  /* ---------- ✍️ 描紅練習（字母＋本級單字：畫布描寫、發音、評分、漏描標示） ---------- */
+  const TR_MODES = [['c1', '子音'], ['c2', '緊音'], ['v1', '基本母音'], ['v2', '複合母音'], ['w', '單字']];
+  const T = { mode: 'c1', i: 0, lv: null, items: [], strokes: [], hide: false, res: null, said: '', g: null };
+  const TR_FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+  // 筆寬與容錯以「螢幕上的 CSS 像素」計算，手機上的長單字也不會變得過嚴
+  const INK_CSS = 12, INK_TOL_CSS = 14, TPL_TOL_CSS = 20;
+  function trPx() {
+    const cv = document.getElementById('trc');
+    const w = cv ? cv.getBoundingClientRect().width : 0;
+    return w ? T.g.W / w : 1.3;
+  }
+
+  function trItems(mode) {
+    const hg = { c1: HG_C1, c2: HG_C2, v1: HG_V1, v2: HG_V2 }[mode];
+    if (hg) {
+      const cons = mode === 'c1' || mode === 'c2';
+      return hg.map(([ch, rom, syl, desc]) => ({
+        key: 'h:' + ch, text: ch, rom, pr: '', say: syl, name: cons ? desc : '',
+        sub: cons ? `字母名稱 ${desc}・範例音節 ${syl}` : `${desc}・範例音節 ${syl}`
+      }));
+    }
+    return W[S.lv].filter(x => x.w.replace(/\s/g, '').length <= 4).map(x => {
+      const mm = x.pron.match(/^\[(.+?)\]\s*(.*)$/);
+      return {
+        key: 't:' + x.id, text: x.w, rom: mm ? mm[2] : x.pron, pr: mm ? mm[1] : '', say: x.w, name: '',
+        sub: `${x.pos}・${x.m}`, ex: x.ex, zh: x.zh
+      };
+    });
+  }
+
+  function trGeom(it) {
+    const n = [...it.text.replace(/\s/g, '')].length;
+    return n <= 1 ? { W: 600, H: 600 } : { W: Math.min(1500, 160 + n * 330), H: 520 };
+  }
+
+  // 設定字型並回傳範本的字級與基線（以實際字形外框置中，ㅡ、ㅗ 等扁字也會落在格子中央）
+  function trLayout(ctx, it, g) {
+    ctx.font = `500 100px ${TR_FONT}`;
+    const w100 = ctx.measureText(it.text).width || 100;
+    const fs = Math.min(g.H * 0.74, (g.W * 0.86) / w100 * 100);
+    ctx.font = `500 ${fs}px ${TR_FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'alphabetic';
+    const m = ctx.measureText(it.text);
+    const asc = m.actualBoundingBoxAscent || fs * 0.8;
+    const des = m.actualBoundingBoxDescent || fs * 0.1;
+    return { fs, x: g.W / 2, y: g.H / 2 + (asc - des) / 2 };
+  }
+
+  function trInk(ctx, strokes, width, color) {
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const s of strokes) {
+      if (!s.length) continue;
+      if (s.length === 1) {
+        ctx.beginPath();
+        ctx.arc(s[0][0], s[0][1], width / 2, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(s[0][0], s[0][1]);
+      for (let k = 1; k < s.length; k++) ctx.lineTo(s[k][0], s[k][1]);
+      ctx.stroke();
+    }
+  }
+
+  function trPaint() {
+    const cv = document.getElementById('trc');
+    if (!cv || !T.g) return;
+    const it = T.items[T.i], g = T.g, ctx = cv.getContext('2d');
+    ctx.setTransform(cv.width / g.W, 0, 0, cv.height / g.H, 0, 0);
+    ctx.clearRect(0, 0, g.W, g.H);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(128,128,128,.35)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([12, 12]);
+    ctx.beginPath();
+    ctx.moveTo(0, g.H / 2); ctx.lineTo(g.W, g.H / 2);
+    if (g.W === g.H) { ctx.moveTo(g.W / 2, 0); ctx.lineTo(g.W / 2, g.H); }
+    ctx.stroke();
+    ctx.restore();
+    if (!T.hide) {
+      const L = trLayout(ctx, it, g);
+      ctx.fillStyle = 'rgba(128,128,128,.24)';
+      ctx.fillText(it.text, L.x, L.y);
+    }
+    if (T.res && T.res.miss) ctx.drawImage(T.res.miss, 0, 0, g.W, g.H);
+    trInk(ctx, T.strokes, INK_CSS * trPx(), getComputedStyle(cv).color || '#1a9268');
+  }
+
+  function trScore() {
+    const it = T.items[T.i], g = T.g;
+    const px = trPx();
+    const k = 0.5, w = Math.round(g.W * k), h = Math.round(g.H * k);
+    const layer = draw => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      const x = c.getContext('2d', { willReadFrequently: true });
+      x.setTransform(k, 0, 0, k, 0, 0);
+      draw(x);
+      return x.getImageData(0, 0, w, h).data;
+    };
+    const tpl = layer(x => { const L = trLayout(x, it, g); x.fillStyle = '#000'; x.fillText(it.text, L.x, L.y); });
+    const tplWide = layer(x => {
+      const L = trLayout(x, it, g);
+      x.fillStyle = '#000'; x.strokeStyle = '#000'; x.lineWidth = TPL_TOL_CSS * px; x.lineJoin = 'round';
+      x.fillText(it.text, L.x, L.y); x.strokeText(it.text, L.x, L.y);
+    });
+    const ink = layer(x => trInk(x, T.strokes, INK_CSS * px, '#000'));
+    const inkWide = layer(x => trInk(x, T.strokes, (INK_CSS + INK_TOL_CSS) * px, '#000'));
+    const miss = document.createElement('canvas');
+    miss.width = w; miss.height = h;
+    const mctx = miss.getContext('2d');
+    const md = mctx.createImageData(w, h);
+    let tp = 0, cov = 0, ip = 0, iin = 0;
+    for (let p = 3; p < tpl.length; p += 4) {
+      if (tpl[p] > 128) {
+        tp++;
+        if (inkWide[p] > 40) cov++;
+        else { md.data[p - 3] = 230; md.data[p - 2] = 60; md.data[p - 1] = 40; md.data[p] = 150; }
+      }
+      if (ink[p] > 128) { ip++; if (tplWide[p] > 40) iin++; }
+    }
+    mctx.putImageData(md, 0, 0);
+    if (!ip || !tp) return null;
+    const c = cov / tp, a = iin / ip;
+    const score = Math.round(100 * Math.pow(Math.min(1, c / 0.95), 1.5) * Math.pow(Math.min(1, a / 0.9), 1.2));
+    return { score, cov: c, acc: a, miss };
+  }
+
+  function trMsg() {
+    const el = document.getElementById('trMsg');
+    if (!el) return;
+    const r = T.res;
+    if (!r) { el.innerHTML = T.strokes.length ? '<span class="mute">描完按「檢查」看分數</span>' : (T.hide ? '<span class="mute">默寫模式：憑記憶寫出這個字，再按「檢查」</span>' : '<span class="mute">用手指或滑鼠沿著淡色範本描寫</span>'); return; }
+    const [col, txt] = r.score >= 90 ? ['var(--ok)', '완벽해요！描得非常漂亮']
+      : r.score >= 75 ? ['var(--ok)', '잘했어요！注意紅色漏描的地方']
+      : r.score >= 50 ? ['var(--warn)', '加油！照著範本慢慢描，紅色是漏掉的筆畫']
+      : ['var(--shu)', '再試一次，先清除再沿著範本描'];
+    el.innerHTML = `<b style="font-size:24px;color:${col}">${r.score}</b> 分・${txt}<br><small class="mute">覆蓋 ${Math.round(r.cov * 100)}%・準確 ${Math.round(r.acc * 100)}%</small>`;
+  }
+
+  function trSetItem(i) {
+    T.i = (i + T.items.length) % T.items.length;
+    T.strokes = [];
+    T.res = null;
+    trace();
+  }
+
+  function trace() {
+    if (T.lv !== S.lv || !T.items.length) {
+      T.items = trItems(T.mode);
+      T.lv = S.lv;
+      if (T.i >= T.items.length) T.i = 0;
+    }
+    if (!T.items.length) {
+      app.innerHTML = '<h1>✍️ 描紅練習</h1><p class="empty">這個級別沒有適合描紅的短單字</p>';
+      return;
+    }
+    const it = T.items[T.i];
+    T.g = trGeom(it);
+    const best = S.tr[it.key];
+    const scale = Math.min(2, Math.max(1, window.devicePixelRatio || 1)) * Math.min(1, 900 / T.g.W);
+    app.innerHTML = `
+      <h1>✍️ 描紅練習</h1>
+      <p class="mute">跟著淡色範本用手指或滑鼠描寫，按「檢查」看分數，紅色是漏描的地方。熟練後按「默寫」隱藏範本挑戰自己。</p>
+      <div class="seg" id="trm">${TR_MODES.map(([k, t]) => `<button type="button" data-trm="${k}" class="${T.mode === k ? 'on' : ''}">${k === 'w' ? `${LV_NAME[S.lv]} ${t}` : t}</button>`).join('')}</div>
+      <div class="tr-head">
+        <div>
+          <div class="tr-big">${esc(it.text)}</div>
+          <div>${it.pr ? `<span class="pron">[${esc(it.pr)}]</span> ` : ''}<span class="pron">${esc(it.rom)}</span></div>
+          <div class="mute" style="margin:0">${esc(it.sub)}</div>
+        </div>
+        <div class="spks">${spk(it.say)}${spkSlow(it.say)}${it.name ? `<button type="button" class="btn sm" data-say="${esc(it.name)}" title="唸出字母名稱">名稱</button>` : ''}</div>
+      </div>
+      <div class="tr-pad${T.g.W > T.g.H ? ' wide' : ''}">
+        <canvas id="trc" width="${Math.round(T.g.W * scale)}" height="${Math.round(T.g.H * scale)}" aria-label="描紅畫布：${esc(it.text)}"></canvas>
+        <span class="tr-cnt">${T.i + 1} / ${T.items.length}${T.hide ? '・默寫中' : ''}</span>
+        ${best != null ? `<span class="tr-best">最佳 ${best} 分</span>` : ''}
+      </div>
+      <div class="tr-msg" id="trMsg"></div>
+      <div class="tr-bar" id="trb">
+        <button type="button" class="btn sm" data-tr="prev">‹ 上一個</button>
+        <button type="button" class="btn sm" data-tr="undo">復原一筆</button>
+        <button type="button" class="btn sm" data-tr="clear">清除</button>
+        <button type="button" class="btn sm" data-tr="hide">${T.hide ? '顯示範本' : '默寫'}</button>
+        <button type="button" class="btn sm pri" data-tr="check">檢查</button>
+        <button type="button" class="btn sm" data-tr="next">下一個 ›</button>
+      </div>
+      <div class="tr-chips" id="trChips">${T.items.map((x, i) => `<button type="button" data-tri="${i}" class="${i === T.i ? 'on' : ''} ${(S.tr[x.key] || 0) >= 75 ? 'done' : ''}" title="${esc(x.text)}">${esc(x.text)}</button>`).join('')}</div>
+      ${it.ex ? `<div class="cardex" style="margin-top:12px"><div class="spks">${spk(it.ex, true)}${spkSlow(it.ex, true)}</div><div><div class="ko">${markEx(it.ex)}</div><div class="zh">${esc(it.zh)}</div></div></div>` : ''}
+      <section class="note">
+        <b>韓文書寫小口訣</b>
+        <ul>
+          <li>筆順原則：<b>由上而下、由左而右</b>。</li>
+          <li><b>ㅇ</b> 從頂端起筆，逆時針一筆畫圓。</li>
+          <li>組成音節時，子音在左或上、母音在右或下，收尾音（받침）寫在最下方。</li>
+        </ul>
+      </section>`;
+
+    const cv = document.getElementById('trc');
+    let cur = null;
+    const pt = e => {
+      const r = cv.getBoundingClientRect();
+      return [(e.clientX - r.left) * T.g.W / r.width, (e.clientY - r.top) * T.g.H / r.height];
+    };
+    cv.onpointerdown = e => {
+      if (e.button > 0) return;
+      e.preventDefault();
+      try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+      cur = [pt(e)];
+      T.strokes.push(cur);
+      T.res = null;
+      trPaint();
+      trMsg();
+    };
+    cv.onpointermove = e => {
+      if (!cur) return;
+      const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
+      for (const ev of (evs.length ? evs : [e])) cur.push(pt(ev));
+      trPaint();
+    };
+    cv.onpointerup = cv.onpointercancel = () => { cur = null; };
+
+    document.getElementById('trm').onclick = e => {
+      const b = e.target.closest('[data-trm]');
+      if (!b || b.dataset.trm === T.mode) return;
+      T.mode = b.dataset.trm;
+      T.items = trItems(T.mode);
+      T.i = 0;
+      T.strokes = [];
+      T.res = null;
+      trace();
+    };
+    document.getElementById('trChips').onclick = e => {
+      const b = e.target.closest('[data-tri]');
+      if (b) trSetItem(+b.dataset.tri);
+    };
+    document.getElementById('trb').onclick = e => {
+      const b = e.target.closest('[data-tr]');
+      if (!b) return;
+      const a = b.dataset.tr;
+      if (a === 'prev') return trSetItem(T.i - 1);
+      if (a === 'next') return trSetItem(T.i + 1);
+      if (a === 'undo') { T.strokes.pop(); T.res = null; trPaint(); trMsg(); return; }
+      if (a === 'clear') { T.strokes = []; T.res = null; trPaint(); trMsg(); return; }
+      if (a === 'hide') { T.hide = !T.hide; T.res = null; trace(); return; }
+      if (a === 'check') {
+        const r = trScore();
+        if (!r) { toast('先在格子裡描寫看看'); return; }
+        T.res = r;
+        if (r.score > (S.tr[it.key] || 0)) S.tr[it.key] = r.score;
+        bump();
+        save();
+        trPaint();
+        trMsg();
+        const bs = document.querySelector('.tr-best');
+        if (bs) bs.textContent = `最佳 ${S.tr[it.key]} 分`;
+        if (r.score >= 75) document.querySelector(`#trChips [data-tri="${T.i}"]`)?.classList.add('done');
+        if (r.score >= 90) say(it.say);
+      }
+    };
+
+    const chips = document.getElementById('trChips');
+    const chip = chips.querySelector('.on');
+    if (chip) chips.scrollLeft = chip.offsetLeft - chips.clientWidth / 2 + chip.offsetWidth / 2;
+    trPaint();
+    trMsg();
+    if (document.fonts && document.fonts.load) {
+      document.fonts.load(`500 100px "Noto Sans KR"`, it.text).then(() => trPaint()).catch(() => {});
+    }
+    if (S.autoPlay && T.said !== it.key) { T.said = it.key; say(it.say); }
+  }
+
   /* ---------- 測驗引擎（12 種題型：聽力、聽寫、同詞性干擾、四十音、記憶原題型錯題本） ---------- */
   const BR = /【(.+?)】/;
   const QT = [
@@ -912,6 +1192,7 @@
       app.innerHTML = `
         <h1>TOPIK ${LV_NAME[S.lv]} 練習測驗</h1>
         <p class="mute">每回 10 題，選擇題優先採用同詞性干擾項；答錯會記住原題型存進錯題本。</p>
+        <a class="qt tr-entry" href="#trace"><b>✍️ 描紅練習</b><span>照著範本描寫四十音與 ${LV_NAME[S.lv]} 單字，邊寫邊聽發音，自動評分並標出漏描處</span></a>
         <div class="qtypes">${QT.map(([k, t, d]) => `
           <button type="button" class="qt" data-startq="${k}">
             <b>${t}${k === 'wr' ? `（${wn}）` : ''}</b>
@@ -1154,7 +1435,10 @@
         <h2>緊音／雙子音（5）</h2><div class="hg-grid">${HG_C2.map(btn).join('')}</div>
         <h2>基本母音（10）</h2><div class="hg-grid">${HG_V1.map(btn).join('')}</div>
         <h2>複合母音（11）</h2><div class="hg-grid">${HG_V2.map(btn).join('')}</div>
-        <button type="button" class="btn pri" style="width:100%;margin-top:16px" data-startq="hangul">開始四十音辨識小測驗</button>`;
+        <div class="acts" style="margin-top:16px">
+          <button type="button" class="btn pri" data-startq="hangul">開始四十音辨識小測驗</button>
+          <a class="btn ai" href="#trace">✍️ 四十音描紅練習</a>
+        </div>`;
     } else if (XT === 'batchim') {
       b = `<p class="mute">無論字尾寫哪個子音，當它放在字底當「收尾音（받침）」且後面沒接母音時，只會發出這 7 種代表音之一！</p>` + tbl(
         ['代表音', '包含字母', '範例字（點讀）', '發音要領'],
@@ -1322,7 +1606,7 @@
   }
 
   /* ---------- 路由與事件委派 ---------- */
-  const V = { home, words, cards, grammar, quiz, extra };
+  const V = { home, words, cards, grammar, quiz, extra, trace };
   function render() {
     if (cur !== 'cards') clearSwipeHandlers();
     V[cur]();
@@ -1330,7 +1614,7 @@
   async function go() {
     const r = (location.hash || '#home').slice(1);
     cur = V[r] ? r : 'home';
-    document.querySelectorAll('.bn a').forEach(a => a.classList.toggle('on', a.dataset.v === cur));
+    document.querySelectorAll('.bn a').forEach(a => a.classList.toggle('on', a.dataset.v === (cur === 'trace' ? 'quiz' : cur)));
     if (!LOADED[S.lv]) await loadLevel(S.lv);
     render();
     window.scrollTo(0, 0);
