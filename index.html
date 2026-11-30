@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>韓文天國 TOPIK 1→6｜韓語階梯</title>
+<meta name="description" content="從 TOPIK 1 級爬到 6 級的離線韓語學習工具：SM-2 記憶曲線單字卡、實際發音變音標示、聽力測驗、韓文聽寫、四十音與發音規則完整工具箱。">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=1">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=1">
+<link rel="icon" type="image/png" sizes="512x512" href="icons/icon-512.png?v=1">
+<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="韓文天國">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#fbfaf6" id="themeMeta">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+KR:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <a class="brand" href="#home" aria-label="回到首頁">
+      <span class="logo" aria-hidden="true">한</span>
+      <div><b>韓文天國</b><small>TOPIK 1級 → 6級</small></div>
+    </a>
+    <div class="top-right">
+      <div class="lvs" id="lvs" role="tablist" aria-label="選擇 TOPIK 級別"></div>
+      <div class="qbar">
+        <button class="pill" id="vgBtn" title="切換女聲／男聲" aria-label="切換女聲或男聲">女聲</button>
+        <button class="pill icon-pill" id="themeBtn" title="切換淺色／深色模式" aria-label="切換淺色或深色模式">◐</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main id="app" tabindex="-1"></main>
+
+<nav class="bn" aria-label="主選單">
+  <div class="bn-in">
+    <a href="#home" data-v="home"><svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9h-6v-6H9v6H3z"/></svg><span>首頁</span></a>
+    <a href="#words" data-v="words"><svg class="i" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>單字</span></a>
+    <a href="#cards" data-v="cards"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="7" width="13" height="14" rx="2"/><path d="M8 3h12v14"/></svg><span>單字卡</span></a>
+    <a href="#grammar" data-v="grammar"><svg class="i" viewBox="0 0 24 24"><path d="M5 4h12a2 2 0 012 2v14H7a2 2 0 01-2-2zM5 18a2 2 0 012-2h12M9 8h6"/></svg><span>文法</span></a>
+    <a href="#quiz" data-v="quiz"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/></svg><span>練習</span></a>
+    <a href="#extra" data-v="extra"><svg class="i" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></svg><span>補充</span></a>
+  </div>
+</nav>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="app.js" defer></script>
+</body>
+</html>
