@@ -1,4 +1,5 @@
-const CACHE_NAME = 'korean-ladder-v1';
+// 每次更新教材或程式後，把版本號 +1（並同步修改 app.js 的 SW_CACHE），舊快取會自動清除
+const CACHE_NAME = 'korean-ladder-v2';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -37,21 +38,9 @@ self.addEventListener('fetch', event => {
   const url = new URL(req.url);
 
   if (url.origin === self.location.origin) {
-    if (url.pathname.includes('/data/')) {
-      event.respondWith(
-        caches.match(req).then(cached => cached || fetch(req).then(res => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then(c => c.put(req, copy));
-          }
-          return res;
-        }))
-      );
-      return;
-    }
-
+    // 同源資源（含 data/*.json）：stale-while-revalidate — 先回快取，背景更新，下次開啟就是新版
     event.respondWith(
-      caches.match(req).then(cached => {
+      caches.match(req, { ignoreSearch: true }).then(cached => {
         const net = fetch(req).then(res => {
           if (res.ok) {
             const copy = res.clone();

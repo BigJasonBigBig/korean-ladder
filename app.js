@@ -22,6 +22,7 @@
 
   /* ---------- 狀態與儲存 ---------- */
   const KEY = 'korean-ladder-v1';
+  const SW_CACHE = 'korean-ladder-v2'; // 必須與 sw.js 的 CACHE_NAME 相同
   const DEF_PREFS = () => ({
     lv: 'T1', dir: 'kz', nc: 15, vg: 'f', vn: '',
     rate: 0.92, autoPlay: true, theme: 'auto'
@@ -224,13 +225,38 @@
         return o;
       });
       G[l] = gr.map(([p, m, c, ex, zh, tip, k], i) => {
-        const o = { id: `${l}g${i}`, lv: l, p, m, c: c || '', ex: ex || '', zh: zh || '', tip: tip || '', k: !!k };
+        const o = { id: `${l}g:${p}`, n: i, lv: l, p, m, c: c || '', ex: ex || '', zh: zh || '', tip: tip || '', k: !!k };
         GID[o.id] = o;
         return o;
       });
       LOADED[l] = true;
-    })();
+      if (migrateGram(l)) save();
+    })().catch(err => { delete loadPromises[l]; throw err; });
     return loadPromises[l];
+  }
+
+  // 舊版文法 id 用陣列順序（T1g0），改為句型字串（T1g:-이에요 / -예요）；把舊紀錄搬到新 id
+  function migrateGram(l) {
+    let changed = false;
+    const re = new RegExp(`^${l}g(\\d+)$`);
+    for (const k of Object.keys(S.gd)) {
+      const mm = k.match(re);
+      if (!mm) continue;
+      const g = G[l][+mm[1]];
+      if (g) S.gd[g.id] = S.gd[k];
+      delete S.gd[k];
+      changed = true;
+    }
+    for (const k of Object.keys(S.wrong)) {
+      if (!k.startsWith('g:')) continue;
+      const mm = k.slice(2).match(re);
+      if (!mm) continue;
+      const g = G[l][+mm[1]];
+      if (g) S.wrong['g:' + g.id] = S.wrong[k];
+      delete S.wrong[k];
+      changed = true;
+    }
+    return changed;
   }
 
   async function ensureAllLoaded() {
@@ -708,7 +734,7 @@
     ['ㅍ', 'p', '파', '피읖'], ['ㅎ', 'h', '하', '히읗']
   ];
   const HG_C2 = [
-    ['ㄲ', 'kk', '까', '雙기역'], ['ㄸ', 'tt', '따', '雙디귿'], ['ㅃ', 'pp', '빠', '雙비읍'], ['ㅆ', 'ss', '싸', '雙시옷'], ['ㅉ', 'jj', '짜', '雙지읒']
+    ['ㄲ', 'kk', '까', '쌍기역'], ['ㄸ', 'tt', '따', '쌍디귿'], ['ㅃ', 'pp', '빠', '쌍비읍'], ['ㅆ', 'ss', '싸', '쌍시옷'], ['ㅉ', 'jj', '짜', '쌍지읒']
   ];
   const HG_V1 = [
     ['ㅏ', 'a', '아', '基本母音'], ['ㅑ', 'ya', '야', '基本母音'], ['ㅓ', 'eo', '어', '基本母音'], ['ㅕ', 'yeo', '여', '基本母音'],
@@ -753,6 +779,24 @@
     return shuffle([...s]);
   }
 
+  // 從搭配表達中挖出含詞幹的詞塊；標點留在題目中，不放進選項
+  const PUNCT = /[,.!?，。、！？]+$/;
+  function colBlank(x) {
+    const full = (x.col || '').split(' / ')[0].trim();
+    if (!full) return null;
+    const stem = x.w.endsWith('다') && x.w.length >= 2 ? x.w.slice(0, -1) : x.w;
+    const tokens = full.split(/\s+/);
+    if (tokens.length < 2) return null; // 搭配只有一個詞塊時挖空沒有語境，改出例句填空
+    const ti = tokens.findIndex(tok => tok.includes(stem));
+    if (ti < 0) return null;
+    const raw = tokens[ti];
+    const tail = (raw.match(PUNCT) || [''])[0];
+    const tok = raw.slice(0, raw.length - tail.length);
+    if (!tok) return null;
+    tokens[ti] = '＿＿＿' + tail;
+    return { full, tok, blanked: tokens.join(' ') };
+  }
+
   function buildWordQ(x, t) {
     const pool = W[x.lv];
     const expHtml = `<b>${esc(x.w)}</b> <span class="pron">${esc(x.pron)}</span> <span class="pos">${esc(x.pos)}</span>：${esc(x.m)}` +
@@ -774,19 +818,11 @@
       return { ...base, p: x.ex.replace(BR, '＿＿＿'), cls: 'sent', sub: x.zh, ans: m[1], opts, kr: 1, say: x.ex };
     }
     if (t === 'col') {
-      const firstCol = (x.col || '').split(' / ')[0].trim();
-      const stem = x.w.endsWith('다') && x.w.length >= 2 ? x.w.slice(0, -1) : x.w;
-      const idx = firstCol.indexOf(stem);
-      if (idx < 0) return buildWordQ(x, 'wx');
-      // 找出包含詞幹的完整空白詞塊
-      const tokens = firstCol.split(/\s+/);
-      const ti = tokens.findIndex(tok => tok.includes(stem));
-      if (ti < 0) return buildWordQ(x, 'wx');
-      const targetTok = tokens[ti];
-      tokens[ti] = '＿＿＿';
-      const blanked = tokens.join(' ');
-      const opts = samePosChoices(targetTok, pool, y => y.w, x.pos);
-      return { ...base, p: blanked, cls: 'sent', sub: `選出正確搭配字（提示：${x.m}）`, ans: targetTok, opts, kr: 1, say: firstCol };
+      const c = colBlank(x);
+      if (!c) return buildWordQ(x, 'wx');
+      // 干擾選項也取自其他單字搭配中的「同形態詞塊」，避免辭典形 vs 活用形一眼看穿
+      const opts = samePosChoices(c.tok, pool, y => { const d = colBlank(y); return d && d.tok; }, x.pos);
+      return { ...base, p: c.blanked, cls: 'sent', sub: `選出正確搭配字（提示：${x.m}）`, ans: c.tok, opts, kr: 1, say: c.full };
     }
     if (t === 'zh2ko') {
       return { ...base, p: x.m, cls: 'zh', sub: `詞性：${x.pos}・選出對應韓文`, ans: x.w, opts: samePosChoices(x.w, pool, y => y.w, x.pos), kr: 1 };
@@ -852,9 +888,12 @@
     else quiz();
   }
 
+  const norm = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g, ' ');
+  const sameAns = (a, b) => norm(a) === norm(b);
+
   function diffSpelling(typed, ans) {
-    const a = [...typed.trim()];
-    const b = [...ans.trim()];
+    const a = [...norm(typed)];
+    const b = [...norm(ans)];
     let html = '';
     const len = Math.max(a.length, b.length);
     for (let i = 0; i < len; i++) {
@@ -898,7 +937,7 @@
 
     const it = Q.items[Q.i];
     const done = Q.picked !== null;
-    const isCorrect = done && String(Q.picked).trim() === String(it.ans).trim();
+    const isCorrect = done && sameAns(Q.picked, it.ans);
 
     let promptHtml = '';
     if (it.mode === 'listen') {
@@ -988,7 +1027,7 @@
     if (!Q || Q.picked !== null) return;
     const it = Q.items[Q.i];
     Q.picked = val;
-    const ok = String(val).trim() === String(it.ans).trim();
+    const ok = sameAns(val, it.ans);
     if (ok) {
       Q.ok++;
       if (Q.t === 'wr' && it.key) delete S.wrong[it.key];
@@ -1197,7 +1236,7 @@
         await ensureAllLoaded();
         if ('caches' in window) {
           try {
-            const cache = await caches.open('korean-ladder-v1');
+            const cache = await caches.open(SW_CACHE);
             const urls = LV.flatMap(l => [`data/v${l}.json`, `data/g${l}.json`]);
             await cache.addAll(urls);
             toast('全部教材已離線快取完成！搭捷運沒網路也能背韓文');
@@ -1268,6 +1307,7 @@
         vg: S.vg, vn: S.vn, rate: S.rate, nc: S.nc, autoPlay: S.autoPlay, theme: S.theme
       }, o);
       if (!LV.includes(S.lv)) S.lv = 'T1';
+      for (const l of LV) if (LOADED[l]) migrateGram(l);
       save();
       C = null;
       Q = null;
@@ -1381,7 +1421,9 @@
   });
 
   document.addEventListener('keydown', e => {
-    if (e.target.closest('input,textarea,select,button,a')) return;
+    if (e.target.closest('input,textarea,select,[contenteditable]')) return;
+    // 焦點停在按鈕/連結上時，空白鍵與 Enter 交給按鈕本身，其他快捷鍵照常運作
+    if (e.target.closest('button,a') && (e.key === ' ' || e.key === 'Enter')) return;
     if (cur === 'cards' && C && !C.busy && C.i < C.q.length) {
       if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); }
       else if (e.key === '1' || e.key === 'ArrowLeft') doGrade(0);
