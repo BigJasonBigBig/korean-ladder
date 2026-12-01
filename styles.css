@@ -486,3 +486,19 @@ td.m { font-family: var(--mono); font-size: 13px; color: var(--ai); white-space:
 .tr-chips button { flex: none; min-width: 44px; height: 42px; padding: 0 9px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font: 600 17px var(--kr); cursor: pointer; }
 .tr-chips button.on { border-color: var(--lv); background: var(--lv-s); color: var(--lv); }
 .tr-chips button.done::after { content: "✓"; font: 700 11px var(--sans); color: var(--ok); margin-left: 3px; }
+
+/* 單字卡：翻面前評分按鈕變淡（點了會先翻面） */
+.grades-hint { grid-column: 1 / -1; margin: 0; text-align: center; font-size: 13px; color: var(--mute); display: none; }
+.grades.locked .grades-hint { display: block; }
+.grades.locked button { opacity: .42; filter: grayscale(.6); }
+
+/* 沒有韓文語音的提醒 */
+.vwarn { border-color: var(--warn); background: var(--warn-s); }
+.vwarn p { margin: 6px 0; font-size: 14.5px; }
+.vwarn .acts { margin-top: 10px; }
+
+/* 描紅：逐字描 */
+.tr-sylopt { display: inline-flex; margin: 2px 0 4px; }
+.tr-syl { font: inherit; color: var(--mute); background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; padding: 0 3px; margin-right: 2px; cursor: pointer; }
+.tr-syl.ok { color: var(--ok); }
+.tr-syl.on { color: var(--lv); border-bottom-color: var(--lv); background: var(--lv-s); }

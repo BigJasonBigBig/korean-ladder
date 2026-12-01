@@ -22,12 +22,12 @@
 
   /* ---------- 狀態與儲存 ---------- */
   const KEY = 'korean-ladder-v1';
-  const SW_CACHE = 'korean-ladder-v2'; // 必須與 sw.js 的 CACHE_NAME 相同
+  const SW_CACHE = 'korean-ladder-v3'; // 必須與 sw.js 的 CACHE_NAME 相同
   const DEF_PREFS = () => ({
     lv: 'T1', dir: 'kz', nc: 15, vg: 'f', vn: '',
     rate: 0.92, autoPlay: true, theme: 'auto'
   });
-  const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {}, tr: {} });
+  const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {}, tr: {}, nd: {}, trSyl: true, vwh: false });
 
   let S = DEF_STATE();
   try {
@@ -42,6 +42,7 @@
       if (typeof S.gd !== 'object' || !S.gd) S.gd = {};
       if (typeof S.days !== 'object' || !S.days) S.days = {};
       if (typeof S.tr !== 'object' || !S.tr) S.tr = {};
+      if (typeof S.nd !== 'object' || !S.nd) S.nd = {};
     }
   } catch (_) {}
 
@@ -97,6 +98,13 @@
   const DAY = 864e5;
   const dk = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   const bump = () => { const t = dk(new Date()); S.days[t] = (S.days[t] || 0) + 1; };
+  // 每日新卡額度：S.nd = { d: '今天日期', T1: 今天已學新卡數, ... }，跨日自動歸零
+  function newToday(l) {
+    const t = dk(new Date());
+    if (S.nd.d !== t) S.nd = { d: t };
+    return S.nd[l] || 0;
+  }
+  const newLeft = l => Math.max(0, (S.nc || 15) - newToday(l));
 
   function streak() {
     const d = new Date();
@@ -174,6 +182,26 @@
     } catch (_) { VOICES = []; }
     return VOICES;
   }
+  // 有語音清單但沒有任何韓文語音 → 'missing'；清單是空的（部分瀏覽器）就不下判斷
+  let VOICE_STATE = 'unknown', voiceToasted = false;
+  function checkVoices() {
+    if (!ttsOK) return;
+    let all = [];
+    try { all = speechSynthesis.getVoices(); } catch (_) {}
+    if (!all.length) return;
+    const prev = VOICE_STATE;
+    VOICE_STATE = VOICES.length ? 'ok' : 'missing';
+    if (prev !== VOICE_STATE && cur === 'home') home();
+  }
+  function voiceGuide() {
+    const ua = navigator.userAgent;
+    if (/iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return '<b>iPhone／iPad</b>：設定 → 輔助使用 → 朗讀內容 → 聲音 → 韓文，下載任一韓文語音（例如 Yuna）後重新開啟本 App。';
+    if (/Android/.test(ua)) return '<b>Android</b>：設定 → 系統 → 語言 → 文字轉語音輸出，引擎選「Google 語音服務」，再進齒輪 → 安裝語音資料 → 韓文。（選單名稱依手機品牌略有不同）';
+    if (/Windows/.test(ua)) return '<b>Windows</b>：設定 → 時間與語言 → 語音 → 新增語音 → 韓文（한국어），裝好後重新開啟瀏覽器；或改用 Chrome／Edge，通常內建線上韓文語音。';
+    if (/Mac/.test(ua)) return '<b>Mac</b>：系統設定 → 輔助使用 → 朗讀內容 → 系統聲音 → 管理聲音，勾選韓文語音（例如 Yuna）。';
+    return '請在系統的「文字轉語音」設定中安裝韓文（한국어）語音，或改用 Chrome／Edge 瀏覽器。';
+  }
+
   const vGender = v => MALE.test(v.name) ? 'm' : FEMALE.test(v.name) ? 'f' : '?';
 
   function pickVoice() {
@@ -190,6 +218,10 @@
 
   function say(text, slow = false) {
     if (!ttsOK) { toast('此瀏覽器不支援語音朗讀'); return; }
+    if (VOICE_STATE === 'missing' && !voiceToasted) {
+      voiceToasted = true;
+      toast('這台裝置沒有韓文語音，可能聽不到發音；安裝方法請看首頁');
+    }
     try {
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(plain(text));
@@ -340,6 +372,12 @@
     app.innerHTML = `
       <h1>一階一階，爬上 TOPIK 6級</h1>
       <p class="mute">採用 SM-2 智慧記憶曲線，每個單字皆標示「實際發音變化」與搭配表達，支援聽力辨字、韓文聽寫與完整離線使用。</p>
+      ${VOICE_STATE === 'missing' && !S.vwh ? `<section class="panel vwarn" role="alert">
+        <b>🔇 這台裝置找不到韓文語音</b>
+        <p>聽力測驗、聽寫與描紅的發音都需要系統內建的韓文語音，目前可能聽不到聲音。安裝方法：</p>
+        <p>${voiceGuide()}</p>
+        <div class="acts"><button type="button" class="btn sm" id="vwTest" data-say="안녕하세요">🔊 測試發音</button><button type="button" class="btn sm" id="vwHide">知道了，不再提醒</button></div>
+      </section>` : ''}
       <div class="ladder">${steps}<div class="floor"></div></div>
       <section class="panel">
         <div class="head-row">
@@ -467,7 +505,7 @@
   function buildDeck(mode) {
     const ws = W[S.lv];
     let q;
-    if (mode === 'due') q = shuffle(ws.filter(x => isDue(x.id))).concat(ws.filter(x => !S.srs[x.id]).slice(0, S.nc || 15));
+    if (mode === 'due') q = shuffle(ws.filter(x => isDue(x.id))).concat(ws.filter(x => !S.srs[x.id]).slice(0, newLeft(S.lv)));
     else if (mode === 'weak') q = shuffle(ws.filter(x => S.srs[x.id] && status(x.id) === 1));
     else if (mode === 'grp') q = shuffle(ws.slice(cg * 40, cg * 40 + 40));
     else if (mode === 'key') q = shuffle(ws.filter(x => x.k));
@@ -484,6 +522,7 @@
     if (!C.q.length) {
       body = `<div class="panel empty">
         <b>${C.mode === 'due' ? '今天的卡片全部完成了！🎉' : '這個模式目前沒有卡片'}</b>
+        ${C.mode === 'due' && W[S.lv].some(x => !S.srs[x.id]) ? `<p>今天的 ${S.nc || 15} 張新卡額度已用完，明天會再發新卡；想多背可以調高「每天新卡」。</p>` : ''}
         <p>可以試試「聽力辨字」、「例句填空」，或改用「全部隨機」自由複習。</p>
         <div class="acts"><button type="button" class="btn pri" data-mode="all">全部隨機</button><a class="btn ai" href="#quiz">去做測驗</a></div>
       </div>`;
@@ -531,7 +570,7 @@
                 <span class="cnt">${C.i + 1} / ${C.q.length}</span>
                 <span class="stamp">${LV_NAME[x.lv]}${x.k ? ' ★' : ''}</span>
                 ${frontBody}
-                <span class="hint">點卡片翻面・左滑忘了・右滑記得</span>
+                <span class="hint">點卡片翻面・翻面後左滑忘了、右滑記得</span>
               </div>
               <div class="face back">
                 <span class="cnt">${C.i + 1} / ${C.q.length}</span>
@@ -541,7 +580,8 @@
             </div>
           </div>
         </div>
-        <div class="grades">
+        <div class="grades${C.flip ? '' : ' locked'}" id="grades">
+          <p class="grades-hint">先翻面確認答案，再選擇記憶程度</p>
           <button type="button" class="g0" data-g="0">忘了<small>${previewDays(x.id, 0)}</small></button>
           <button type="button" class="g1" data-g="1">困難<small>${previewDays(x.id, 1)}</small></button>
           <button type="button" class="g2" data-g="2">記得<small>${previewDays(x.id, 2)}</small></button>
@@ -554,7 +594,7 @@
       <div class="seg">${modes.map(([k, t]) => `<button type="button" data-mode="${k}" class="${C.mode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
       <div class="tools">
         ${C.mode === 'grp' ? `<select id="cg" class="sel" aria-label="選擇分組">${groupOpts(cg, false)}</select>` : ''}
-        ${C.mode === 'due' ? `<label class="chk" for="nc">每天新卡</label><select id="nc" class="sel" style="flex:0 0 auto">${[10, 15, 20, 30, 50].map(n => `<option value="${n}" ${n === (S.nc || 15) ? 'selected' : ''}>${n} 張</option>`).join('')}</select>` : ''}
+        ${C.mode === 'due' ? `<label class="chk" for="nc">每天新卡</label><select id="nc" class="sel" style="flex:0 0 auto">${[10, 15, 20, 30, 50].map(n => `<option value="${n}" ${n === (S.nc || 15) ? 'selected' : ''}>${n} 張</option>`).join('')}</select><span class="mute" style="font-size:13px">今天已學 ${newToday(S.lv)} 張</span>` : ''}
         <label class="chk"><input type="checkbox" id="cAuto" ${S.autoPlay ? 'checked' : ''}>自動發音</label>
       </div>
       <div class="seg">
@@ -612,7 +652,11 @@
       if (sx === null) return;
       sx = null; sy = null;
       if (C.busy) { resetVisual(); return; }
-      if (lockedAxis === 'x' && Math.abs(dx) > 85) {
+      if (lockedAxis === 'x' && Math.abs(dx) > 85 && !C.flip) {
+        resetVisual();
+        flip();
+        toast('先看答案，再滑動評分');
+      } else if (lockedAxis === 'x' && Math.abs(dx) > 85) {
         C.busy = true;
         sw.style.transition = 'transform .22s ease';
         sw.style.transform = `translateX(${dx > 0 ? 520 : -520}px) rotate(${dx > 0 ? 18 : -18}deg)`;
@@ -642,6 +686,8 @@
     C.flip = !C.flip;
     const c = document.getElementById('card');
     if (c) c.classList.toggle('flipped', C.flip);
+    const gr = document.getElementById('grades');
+    if (gr) gr.classList.toggle('locked', !C.flip);
     if (C.flip && S.autoPlay) {
       const x = C.q[C.i];
       if (x && S.dir === 'zk') say(x.w);
@@ -650,7 +696,9 @@
 
   function doGrade(g) {
     if (!C || C.i >= C.q.length) return;
+    if (!C.flip) { flip(); toast('先看答案，再評分'); return; }
     const x = C.q[C.i];
+    if (!S.srs[x.id]) { newToday(x.lv); S.nd[x.lv] = (S.nd[x.lv] || 0) + 1; }
     grade(x.id, g);
     C.res[g]++;
     if (g === 0) {
@@ -751,7 +799,14 @@
 
   /* ---------- ✍️ 描紅練習（字母＋本級單字：畫布描寫、發音、評分、漏描標示） ---------- */
   const TR_MODES = [['c1', '子音'], ['c2', '緊音'], ['v1', '基本母音'], ['v2', '複合母音'], ['w', '單字']];
-  const T = { mode: 'c1', i: 0, lv: null, items: [], strokes: [], hide: false, res: null, said: '', g: null };
+  const T = { mode: 'c1', i: 0, lv: null, items: [], strokes: [], hide: false, res: null, said: '', g: null, si: 0, ss: [] };
+  // 逐字描：單字拆成一個音節一格，描完自動換下一個字
+  const trParts = it => [...it.text.replace(/\s/g, '')];
+  const trSylOn = () => T.mode === 'w' && S.trSyl !== false && trParts(T.items[T.i]).length > 1;
+  function trTgt() {
+    const it = T.items[T.i];
+    return trSylOn() ? { text: trParts(it)[T.si] || trParts(it)[0] } : it;
+  }
   const TR_FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
   // 筆寬與容錯以「螢幕上的 CSS 像素」計算，手機上的長單字也不會變得過嚴
   const INK_CSS = 12, INK_TOL_CSS = 14, TPL_TOL_CSS = 20;
@@ -822,7 +877,7 @@
   function trPaint() {
     const cv = document.getElementById('trc');
     if (!cv || !T.g) return;
-    const it = T.items[T.i], g = T.g, ctx = cv.getContext('2d');
+    const it = trTgt(), g = T.g, ctx = cv.getContext('2d');
     ctx.setTransform(cv.width / g.W, 0, 0, cv.height / g.H, 0, 0);
     ctx.clearRect(0, 0, g.W, g.H);
     ctx.save();
@@ -844,7 +899,7 @@
   }
 
   function trScore() {
-    const it = T.items[T.i], g = T.g;
+    const it = trTgt(), g = T.g;
     const px = trPx();
     const k = 0.5, w = Math.round(g.W * k), h = Math.round(g.H * k);
     const layer = draw => {
@@ -892,11 +947,14 @@
       : r.score >= 75 ? ['var(--ok)', '잘했어요！注意紅色漏描的地方']
       : r.score >= 50 ? ['var(--warn)', '加油！照著範本慢慢描，紅色是漏掉的筆畫']
       : ['var(--shu)', '再試一次，先清除再沿著範本描'];
-    el.innerHTML = `<b style="font-size:24px;color:${col}">${r.score}</b> 分・${txt}<br><small class="mute">覆蓋 ${Math.round(r.cov * 100)}%・準確 ${Math.round(r.acc * 100)}%</small>`;
+    const extra = r.word != null ? `<br><b>整個單字平均 ${r.word} 分</b>` : r.nextSyl ? '<br><small>👉 換下一個字…</small>' : '';
+    el.innerHTML = `<b style="font-size:24px;color:${col}">${r.score}</b> 分・${txt}<br><small class="mute">覆蓋 ${Math.round(r.cov * 100)}%・準確 ${Math.round(r.acc * 100)}%</small>${extra}`;
   }
 
   function trSetItem(i) {
     T.i = (i + T.items.length) % T.items.length;
+    T.si = 0;
+    T.ss = [];
     T.strokes = [];
     T.res = null;
     trace();
@@ -906,6 +964,8 @@
     if (T.lv !== S.lv || !T.items.length) {
       T.items = trItems(T.mode);
       T.lv = S.lv;
+      T.si = 0;
+      T.ss = [];
       if (T.i >= T.items.length) T.i = 0;
     }
     if (!T.items.length) {
@@ -913,24 +973,27 @@
       return;
     }
     const it = T.items[T.i];
-    T.g = trGeom(it);
+    const syl = trSylOn(), parts = trParts(it), tgt = trTgt();
+    if (T.si >= parts.length) T.si = 0;
+    T.g = trGeom(tgt);
     const best = S.tr[it.key];
     const scale = Math.min(2, Math.max(1, window.devicePixelRatio || 1)) * Math.min(1, 900 / T.g.W);
     app.innerHTML = `
       <h1>✍️ 描紅練習</h1>
       <p class="mute">跟著淡色範本用手指或滑鼠描寫，按「檢查」看分數，紅色是漏描的地方。熟練後按「默寫」隱藏範本挑戰自己。</p>
       <div class="seg" id="trm">${TR_MODES.map(([k, t]) => `<button type="button" data-trm="${k}" class="${T.mode === k ? 'on' : ''}">${k === 'w' ? `${LV_NAME[S.lv]} ${t}` : t}</button>`).join('')}</div>
+      ${T.mode === 'w' ? `<label class="chk tr-sylopt"><input type="checkbox" id="trSyl" ${S.trSyl !== false ? 'checked' : ''}>逐字描（一格一個字，手機上比較好寫）</label>` : ''}
       <div class="tr-head">
         <div>
-          <div class="tr-big">${esc(it.text)}</div>
+          <div class="tr-big">${syl ? parts.map((ch, k) => `<button type="button" class="tr-syl${k === T.si ? ' on' : ''}${T.ss[k] != null ? ' ok' : ''}" data-trs="${k}" title="描第 ${k + 1} 個字">${esc(ch)}</button>`).join('') : esc(it.text)}</div>
           <div>${it.pr ? `<span class="pron">[${esc(it.pr)}]</span> ` : ''}<span class="pron">${esc(it.rom)}</span></div>
           <div class="mute" style="margin:0">${esc(it.sub)}</div>
         </div>
         <div class="spks">${spk(it.say)}${spkSlow(it.say)}${it.name ? `<button type="button" class="btn sm" data-say="${esc(it.name)}" title="唸出字母名稱">名稱</button>` : ''}</div>
       </div>
       <div class="tr-pad${T.g.W > T.g.H ? ' wide' : ''}">
-        <canvas id="trc" width="${Math.round(T.g.W * scale)}" height="${Math.round(T.g.H * scale)}" aria-label="描紅畫布：${esc(it.text)}"></canvas>
-        <span class="tr-cnt">${T.i + 1} / ${T.items.length}${T.hide ? '・默寫中' : ''}</span>
+        <canvas id="trc" width="${Math.round(T.g.W * scale)}" height="${Math.round(T.g.H * scale)}" aria-label="描紅畫布：${esc(tgt.text)}"></canvas>
+        <span class="tr-cnt">${T.i + 1} / ${T.items.length}${syl ? `・第 ${T.si + 1}／${parts.length} 字` : ''}${T.hide ? '・默寫中' : ''}</span>
         ${best != null ? `<span class="tr-best">最佳 ${best} 分</span>` : ''}
       </div>
       <div class="tr-msg" id="trMsg"></div>
@@ -954,7 +1017,7 @@
       </section>`;
 
     const cv = document.getElementById('trc');
-    let cur = null;
+    let stroke = null;
     const pt = e => {
       const r = cv.getBoundingClientRect();
       return [(e.clientX - r.left) * T.g.W / r.width, (e.clientY - r.top) * T.g.H / r.height];
@@ -963,19 +1026,19 @@
       if (e.button > 0) return;
       e.preventDefault();
       try { cv.setPointerCapture(e.pointerId); } catch (_) {}
-      cur = [pt(e)];
-      T.strokes.push(cur);
+      stroke = [pt(e)];
+      T.strokes.push(stroke);
       T.res = null;
       trPaint();
       trMsg();
     };
     cv.onpointermove = e => {
-      if (!cur) return;
+      if (!stroke) return;
       const evs = (e.getCoalescedEvents && e.getCoalescedEvents()) || [];
-      for (const ev of (evs.length ? evs : [e])) cur.push(pt(ev));
+      for (const ev of (evs.length ? evs : [e])) stroke.push(pt(ev));
       trPaint();
     };
-    cv.onpointerup = cv.onpointercancel = () => { cur = null; };
+    cv.onpointerup = cv.onpointercancel = () => { stroke = null; };
 
     document.getElementById('trm').onclick = e => {
       const b = e.target.closest('[data-trm]');
@@ -983,10 +1046,17 @@
       T.mode = b.dataset.trm;
       T.items = trItems(T.mode);
       T.i = 0;
+      T.si = 0;
+      T.ss = [];
       T.strokes = [];
       T.res = null;
       trace();
     };
+    const sylBox = document.getElementById('trSyl');
+    if (sylBox) sylBox.onchange = e => { S.trSyl = e.target.checked; save(); T.si = 0; T.ss = []; T.strokes = []; T.res = null; trace(); };
+    app.querySelectorAll('[data-trs]').forEach(b => {
+      b.onclick = () => { T.si = +b.dataset.trs; T.strokes = []; T.res = null; trace(); };
+    });
     document.getElementById('trChips').onclick = e => {
       const b = e.target.closest('[data-tri]');
       if (b) trSetItem(+b.dataset.tri);
@@ -1004,15 +1074,33 @@
         const r = trScore();
         if (!r) { toast('先在格子裡描寫看看'); return; }
         T.res = r;
-        if (r.score > (S.tr[it.key] || 0)) S.tr[it.key] = r.score;
         bump();
+        if (syl) {
+          T.ss[T.si] = r.score;
+          document.querySelector(`[data-trs="${T.si}"]`)?.classList.add('ok');
+          if (T.si < parts.length - 1) {
+            r.nextSyl = true;
+            save(); trPaint(); trMsg();
+            say(parts[T.si]);
+            const at = T.i, si = T.si;
+            setTimeout(() => {
+              if (cur !== 'trace' || T.i !== at || T.si !== si || T.res !== r) return;
+              T.si++; T.strokes = []; T.res = null; trace();
+            }, 1100);
+            return;
+          }
+          r.word = Math.round(parts.reduce((a, _, k) => a + (T.ss[k] || 0), 0) / parts.length);
+        }
+        const total = r.word != null ? r.word : r.score;
+        if (total > (S.tr[it.key] || 0)) S.tr[it.key] = total;
         save();
         trPaint();
         trMsg();
         const bs = document.querySelector('.tr-best');
         if (bs) bs.textContent = `最佳 ${S.tr[it.key]} 分`;
-        if (r.score >= 75) document.querySelector(`#trChips [data-tri="${T.i}"]`)?.classList.add('done');
-        if (r.score >= 90) say(it.say);
+        else document.querySelector('.tr-pad')?.insertAdjacentHTML('beforeend', `<span class="tr-best">最佳 ${S.tr[it.key]} 分</span>`);
+        if (total >= 75) document.querySelector(`#trChips [data-tri="${T.i}"]`)?.classList.add('done');
+        if (syl || total >= 90) say(it.say);
       }
     };
 
@@ -1022,7 +1110,7 @@
     trPaint();
     trMsg();
     if (document.fonts && document.fonts.load) {
-      document.fonts.load(`500 100px "Noto Sans KR"`, it.text).then(() => trPaint()).catch(() => {});
+      document.fonts.load(`500 100px "Noto Sans KR"`, tgt.text).then(() => trPaint()).catch(() => {});
     }
     if (S.autoPlay && T.said !== it.key) { T.said = it.key; say(it.say); }
   }
@@ -1659,6 +1747,7 @@
   });
 
   document.addEventListener('click', e => {
+    if (e.target.closest('#vwHide')) { S.vwh = true; save(); home(); return; }
     const t = e.target.closest('[data-say],[data-setlv],[data-mode],[data-dir],[data-vg],[data-g],[data-startq],[data-qmenu],[data-opt],[data-next],[data-xt],[data-copy],[data-imp],[data-reset]');
     if (!t) return;
     const d = t.dataset;
@@ -1735,8 +1824,10 @@
   try {
     loadVoices();
     if (ttsOK) {
+      setTimeout(checkVoices, 1500);
       speechSynthesis.onvoiceschanged = () => {
         loadVoices();
+        checkVoices();
         if (cur === 'extra' && XT === 'voice') extra();
       };
     }
