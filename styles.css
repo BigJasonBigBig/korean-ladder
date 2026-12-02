@@ -502,3 +502,15 @@ td.m { font-family: var(--mono); font-size: 13px; color: var(--ai); white-space:
 .tr-syl { font: inherit; color: var(--mute); background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 6px 6px 0 0; padding: 0 3px; margin-right: 2px; cursor: pointer; }
 .tr-syl.ok { color: var(--ok); }
 .tr-syl.on { color: var(--lv); border-bottom-color: var(--lv); background: var(--lv-s); }
+
+/* 描紅手寫體（나눔바른펜精簡版，SIL OFL 1.1，見 fonts/OFL.txt） */
+@font-face {
+  font-family: "KL Pen";
+  src: url("fonts/kl-pen.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+.tr-opts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin: 2px 0 4px; }
+.tr-opts .seg { margin: 0; }
+.tr-big.pen, .tr-big.pen .tr-syl { font-family: "KL Pen", var(--kr); font-weight: 400; }
+.tr-big.pen { font-size: 40px; }

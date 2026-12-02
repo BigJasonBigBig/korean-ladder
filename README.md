@@ -23,3 +23,8 @@
 - 網頁本體與程式採「網路優先」：推送到 GitHub 後，使用者下次開啟就是新版；離線或 3 秒連不上時改用快取。
 - 教材 JSON 採「先快取、背景更新」，下次開啟生效。
 - 每次發布請把 `sw.js` 的 `CACHE_NAME` 與 `app.js` 的 `SW_CACHE` 一起 +1。
+
+## 字體授權
+
+- 描紅的「手寫體」範本使用 NAVER **나눔바른펜**（YoonDesign 設計）Bold 的精簡版 `fonts/kl-pen.woff2`，只保留韓文字母與教材用到的 885 個音節（約 125 KB），並更名為「KoreanLadder Pen」。依 SIL Open Font License 1.1 授權，全文見 `fonts/OFL.txt`。
+- 若教材新增了原本沒有的音節，手寫體會缺字並自動改用 Noto Sans KR 顯示；請重新產生精簡字體。

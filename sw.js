@@ -1,5 +1,5 @@
 // 每次更新教材或程式後，把版本號 +1（並同步修改 app.js 的 SW_CACHE），舊快取會自動清除
-const CACHE_NAME = 'korean-ladder-v4';
+const CACHE_NAME = 'korean-ladder-v5';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const CORE_ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './fonts/kl-pen.woff2',
   './data/vT1.json', './data/vT2.json', './data/vT3.json',
   './data/vT4.json', './data/vT5.json', './data/vT6.json',
   './data/gT1.json', './data/gT2.json', './data/gT3.json',

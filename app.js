@@ -22,12 +22,12 @@
 
   /* ---------- 狀態與儲存 ---------- */
   const KEY = 'korean-ladder-v1';
-  const SW_CACHE = 'korean-ladder-v4'; // 必須與 sw.js 的 CACHE_NAME 相同
+  const SW_CACHE = 'korean-ladder-v5'; // 必須與 sw.js 的 CACHE_NAME 相同
   const DEF_PREFS = () => ({
     lv: 'T1', dir: 'kz', nc: 15, vg: 'f', vn: '',
     rate: 0.92, autoPlay: true, theme: 'auto', vsrc: 'auto'
   });
-  const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {}, tr: {}, nd: {}, trSyl: true, vwh: false });
+  const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {}, tr: {}, nd: {}, trSyl: true, trFont: 'pen', vwh: false });
 
   let S = DEF_STATE();
   try {
@@ -865,7 +865,12 @@
     const it = T.items[T.i];
     return trSylOn() ? { text: trParts(it)[T.si] || trParts(it)[0] } : it;
   }
-  const TR_FONT = '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif';
+  // 描紅範本字體：手寫體（나눔바른펜精簡版，像韓國人實際的筆跡）或印刷體（Noto Sans KR）
+  const TR_FONTS = {
+    pen: { css: '"KL Pen", "Noto Sans KR", sans-serif', w: 400, load: '"KL Pen"' },
+    print: { css: '"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", sans-serif', w: 500, load: '"Noto Sans KR"' }
+  };
+  const trFont = () => TR_FONTS[S.trFont] || TR_FONTS.pen;
   // 筆寬與容錯以「螢幕上的 CSS 像素」計算，手機上的長單字也不會變得過嚴
   const INK_CSS = 12, INK_TOL_CSS = 14, TPL_TOL_CSS = 20;
   function trPx() {
@@ -899,10 +904,11 @@
 
   // 設定字型並回傳範本的字級與基線（以實際字形外框置中，ㅡ、ㅗ 等扁字也會落在格子中央）
   function trLayout(ctx, it, g) {
-    ctx.font = `500 100px ${TR_FONT}`;
+    const F = trFont();
+    ctx.font = `${F.w} 100px ${F.css}`;
     const w100 = ctx.measureText(it.text).width || 100;
     const fs = Math.min(g.H * 0.74, (g.W * 0.86) / w100 * 100);
-    ctx.font = `500 ${fs}px ${TR_FONT}`;
+    ctx.font = `${F.w} ${fs}px ${F.css}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     const m = ctx.measureText(it.text);
@@ -1040,10 +1046,16 @@
       <h1>✍️ 描紅練習</h1>
       <p class="mute">跟著淡色範本用手指或滑鼠描寫，按「檢查」看分數，紅色是漏描的地方。熟練後按「默寫」隱藏範本挑戰自己。</p>
       <div class="seg" id="trm">${TR_MODES.map(([k, t]) => `<button type="button" data-trm="${k}" class="${T.mode === k ? 'on' : ''}">${k === 'w' ? `${LV_NAME[S.lv]} ${t}` : t}</button>`).join('')}</div>
+      <div class="tr-opts">
+        <div class="seg tr-fonts" id="trFont" role="group" aria-label="範本字體">
+          <button type="button" data-trf="pen" class="${S.trFont !== 'print' ? 'on' : ''}">✍️ 手寫體</button>
+          <button type="button" data-trf="print" class="${S.trFont === 'print' ? 'on' : ''}">🔤 印刷體</button>
+        </div>
       ${T.mode === 'w' ? `<label class="chk tr-sylopt"><input type="checkbox" id="trSyl" ${S.trSyl !== false ? 'checked' : ''}>逐字描（一格一個字，手機上比較好寫）</label>` : ''}
+      </div>
       <div class="tr-head">
         <div>
-          <div class="tr-big">${syl ? parts.map((ch, k) => `<button type="button" class="tr-syl${k === T.si ? ' on' : ''}${T.ss[k] != null ? ' ok' : ''}" data-trs="${k}" title="描第 ${k + 1} 個字">${esc(ch)}</button>`).join('') : esc(it.text)}</div>
+          <div class="tr-big${S.trFont !== 'print' ? ' pen' : ''}">${syl ? parts.map((ch, k) => `<button type="button" class="tr-syl${k === T.si ? ' on' : ''}${T.ss[k] != null ? ' ok' : ''}" data-trs="${k}" title="描第 ${k + 1} 個字">${esc(ch)}</button>`).join('') : esc(it.text)}</div>
           <div>${it.pr ? `<span class="pron">[${esc(it.pr)}]</span> ` : ''}<span class="pron">${esc(it.rom)}</span></div>
           <div class="mute" style="margin:0">${esc(it.sub)}</div>
         </div>
@@ -1069,6 +1081,7 @@
         <b>韓文書寫小口訣</b>
         <ul>
           <li>筆順原則：<b>由上而下、由左而右</b>。</li>
+          <li>手寫時 <b>ㅈ</b> 常寫成「ㄱ＋一撇」、<b>ㅊ</b>／<b>ㅎ</b> 的頂點常寫成短橫，和印刷體不同，兩種都正確。</li>
           <li><b>ㅇ</b> 從頂端起筆，逆時針一筆畫圓。</li>
           <li>組成音節時，子音在左或上、母音在右或下，收尾音（받침）寫在最下方。</li>
         </ul>
@@ -1106,6 +1119,15 @@
       T.i = 0;
       T.si = 0;
       T.ss = [];
+      T.strokes = [];
+      T.res = null;
+      trace();
+    };
+    document.getElementById('trFont').onclick = e => {
+      const b = e.target.closest('[data-trf]');
+      if (!b || b.dataset.trf === (S.trFont || 'pen')) return;
+      S.trFont = b.dataset.trf;
+      save();
       T.strokes = [];
       T.res = null;
       trace();
@@ -1168,7 +1190,7 @@
     trPaint();
     trMsg();
     if (document.fonts && document.fonts.load) {
-      document.fonts.load(`500 100px "Noto Sans KR"`, tgt.text).then(() => trPaint()).catch(() => {});
+      document.fonts.load(`${trFont().w} 100px ${trFont().load}`, tgt.text).then(() => trPaint()).catch(() => {});
     }
     if (S.autoPlay && T.said !== it.key) { T.said = it.key; say(it.say); }
   }
