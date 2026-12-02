@@ -22,10 +22,10 @@
 
   /* ---------- 狀態與儲存 ---------- */
   const KEY = 'korean-ladder-v1';
-  const SW_CACHE = 'korean-ladder-v3'; // 必須與 sw.js 的 CACHE_NAME 相同
+  const SW_CACHE = 'korean-ladder-v4'; // 必須與 sw.js 的 CACHE_NAME 相同
   const DEF_PREFS = () => ({
     lv: 'T1', dir: 'kz', nc: 15, vg: 'f', vn: '',
-    rate: 0.92, autoPlay: true, theme: 'auto'
+    rate: 0.92, autoPlay: true, theme: 'auto', vsrc: 'auto'
   });
   const DEF_STATE = () => ({ ...DEF_PREFS(), srs: {}, wrong: {}, gd: {}, days: {}, tr: {}, nd: {}, trSyl: true, vwh: false });
 
@@ -37,6 +37,7 @@
       if (!LV.includes(S.lv)) S.lv = 'T1';
       if (!['f', 'm'].includes(S.vg)) S.vg = 'f';
       if (!['auto', 'light', 'dark'].includes(S.theme)) S.theme = 'auto';
+      if (!['auto', 'local', 'online'].includes(S.vsrc)) S.vsrc = 'auto';
       if (typeof S.srs !== 'object' || !S.srs) S.srs = {};
       if (typeof S.wrong !== 'object' || !S.wrong) S.wrong = {};
       if (typeof S.gd !== 'object' || !S.gd) S.gd = {};
@@ -212,8 +213,38 @@
       if (hit) return hit;
     }
     const g = S.vg || 'f';
-    const sc = v => (vGender(v) === g ? 15 : 0) + (NAT.test(v.name) ? 10 : 0) + (v.localService ? 0 : 2);
+    // 流暢優先：本機語音不需要網路，幾乎零延遲；線上（雲端）自然語音較像真人但受網路影響
+    const wantLocal = S.vsrc === 'local' || (S.vsrc === 'auto' && TTS.slowOnline);
+    const src = v => wantLocal ? (v.localService ? 30 : 0) : S.vsrc === 'online' ? (v.localService ? 0 : 30) : 0;
+    const sc = v => src(v) + (vGender(v) === g ? 15 : 0) + (NAT.test(v.name) ? 10 : 0) + (v.localService ? 0 : 2);
     return vs.slice().sort((a, b) => sc(b) - sc(a))[0];
+  }
+
+  // ---- 發音引擎狀態：延遲量測、防重複觸發、引擎暖機 ----
+  const TTS = { slowOnline: false, lat: [], last: '', lastAt: 0, timer: 0, warmed: false, lastVoice: '', lastLat: null };
+  function noteLatency(v, ms) {
+    TTS.lastVoice = v ? v.name : '系統預設';
+    TTS.lastLat = Math.round(ms);
+    if (!v || v.localService || S.vsrc !== 'auto' || TTS.slowOnline) return;
+    TTS.lat.push(ms);
+    if (TTS.lat.length > 4) TTS.lat.shift();
+    const slow = TTS.lat.filter(x => x > 900).length;
+    if (slow >= 2 && VOICES.some(x => x.localService)) {
+      TTS.slowOnline = true;
+      toast('線上語音反應較慢，已改用本機語音（可在「補充 → 語音設定」調整）');
+    }
+  }
+  function warmTTS() {
+    if (TTS.warmed || !ttsOK) return;
+    TTS.warmed = true;
+    try {
+      const u = new SpeechSynthesisUtterance(' ');
+      u.volume = 0;
+      u.lang = 'ko-KR';
+      const v = pickVoice();
+      if (v) u.voice = v;
+      speechSynthesis.speak(u);
+    } catch (_) {}
   }
 
   function say(text, slow = false) {
@@ -222,18 +253,45 @@
       voiceToasted = true;
       toast('這台裝置沒有韓文語音，可能聽不到發音；安裝方法請看首頁');
     }
+    const t = plain(text);
+    const key = t + (slow ? '|s' : '');
+    const now = performance.now();
+    // 自動播放與手動點擊幾乎同時觸發時，只唸一次，避免被切斷重來
+    if (key === TTS.last && now - TTS.lastAt < 400 && (speechSynthesis.speaking || speechSynthesis.pending)) return;
+    TTS.last = key;
+    TTS.lastAt = now;
+    clearTimeout(TTS.timer);
     try {
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(plain(text));
-      u.lang = 'ko-KR';
-      const base = S.rate || 0.92;
-      u.rate = slow ? Math.max(0.55, +(base * 0.72).toFixed(2)) : base;
-      const v = pickVoice();
-      if (v) {
-        u.voice = v;
-        if ((S.vg || 'f') === 'm' && vGender(v) !== 'm' && !S.vn) u.pitch = 0.72;
-      }
-      speechSynthesis.speak(u);
+      const busy = speechSynthesis.speaking || speechSynthesis.pending;
+      if (busy) speechSynthesis.cancel();
+      const go = () => {
+        try {
+          const u = new SpeechSynthesisUtterance(t);
+          u.lang = 'ko-KR';
+          const base = S.rate || 0.92;
+          u.rate = slow ? Math.max(0.55, +(base * 0.72).toFixed(2)) : base;
+          const v = pickVoice();
+          if (v) {
+            u.voice = v;
+            // 用女聲模擬男聲時才降音高；線上語音變調容易破音，所以只在本機語音上做
+            if ((S.vg || 'f') === 'm' && vGender(v) !== 'm' && !S.vn && v.localService) u.pitch = 0.72;
+          }
+          const t0 = performance.now();
+          u.onstart = () => noteLatency(v, performance.now() - t0);
+          u.onerror = e => {
+            if (e && /network|synthesis/.test(e.error || '') && v && !v.localService && S.vsrc === 'auto' && !TTS.slowOnline && VOICES.some(x => x.localService)) {
+              TTS.slowOnline = true;
+              toast('線上語音連線失敗，已改用本機語音');
+              say(text, slow);
+            }
+          };
+          speechSynthesis.speak(u);
+          if (speechSynthesis.paused) speechSynthesis.resume();
+        } catch (_) {}
+      };
+      // Chrome／Android 在 cancel() 後立刻 speak() 常會吃掉字頭或卡住，稍等一下再唸
+      if (busy) TTS.timer = setTimeout(go, 90);
+      else go();
     } catch (_) {}
   }
 
@@ -1497,16 +1555,24 @@
             <b>標準語速 <span id="rv">${(S.rate || 0.92).toFixed(2)}</span>x</b>
             <input type="range" class="range" id="rate" min="0.6" max="1.3" step="0.05" value="${S.rate || 0.92}">
           </div>
+          <div>
+            <b>語音來源</b>
+            <div class="seg" style="margin-bottom:4px">
+              ${[['auto', '自動'], ['local', '流暢優先（本機）'], ['online', '自然優先（線上）']].map(([k, t]) => `<button type="button" data-vsrc="${k}" class="${S.vsrc === k ? 'on' : ''}">${t}</button>`).join('')}
+            </div>
+            <small class="mute">發音卡頓或延遲時選「流暢優先」：本機語音不需要網路，按下就唸。「自動」會先用較自然的線上語音，偵測到太慢時自動改用本機語音。</small>
+            ${!vs.some(v => v.localService) && vs.length ? '<p class="mute" style="margin:6px 0 0">⚠️ 這台裝置只有線上韓語語音，網路慢時會卡頓；安裝本機韓文語音可改善（方法見下方）。</p>' : ''}
+          </div>
           <div class="vrow">
             <button type="button" class="btn pri sm" data-say="안녕하세요. 오늘도 한국어 공부를 함께 열심히 해 봐요.">試聽標準速</button>
             <button type="button" class="btn sm" data-say="안녕하세요. 오늘도 한국어 공부를 함께 열심히 해 봐요." data-slow="1">試聽 0.7x 慢速</button>
-            <span class="mute" style="margin:0">目前使用：${curV ? esc(curV.name) : '裝置無韓語語音'}</span>
+            <span class="mute" style="margin:0">目前使用：${curV ? `${esc(curV.name)}（${curV.localService ? '本機' : '線上'}）` : '裝置無韓語語音'}${TTS.lastLat != null ? `・上次反應 ${TTS.lastLat} ms` : ''}${TTS.slowOnline ? '・已因延遲改用本機' : ''}</span>
           </div>
         </div>
         <h2>這台裝置上的韓語語音（女 ${fm}・男 ${ml}）</h2>
         ${vs.length ? `<div class="vbox">
-          <label class="chk"><input type="radio" name="vn" data-vn="" ${!S.vn ? 'checked' : ''}> 自動（優先選 Natural／Online 高品質韓語人聲）</label>
-          ${vs.map(v => `<label class="chk" style="white-space:normal"><input type="radio" name="vn" data-vn="${esc(v.name)}" ${S.vn === v.name ? 'checked' : ''}> ${esc(v.name)} <span class="tag">${{ f: '女', m: '男', '?': '未知' }[vGender(v)]}</span>${NAT.test(v.name) ? '<span class="tag" style="--c:var(--c-T1)">自然</span>' : ''}</label>`).join('')}
+          <label class="chk"><input type="radio" name="vn" data-vn="" ${!S.vn ? 'checked' : ''}> 自動（依上方「語音來源」挑選）</label>
+          ${vs.map(v => `<label class="chk" style="white-space:normal"><input type="radio" name="vn" data-vn="${esc(v.name)}" ${S.vn === v.name ? 'checked' : ''}> ${esc(v.name)} <span class="tag">${{ f: '女', m: '男', '?': '未知' }[vGender(v)]}</span>${NAT.test(v.name) ? '<span class="tag" style="--c:var(--c-T1)">自然</span>' : ''}<span class="tag">${v.localService ? '本機' : '線上'}</span></label>`).join('')}
         </div>` : '<p class="empty">目前瀏覽器未偵測到韓語語音。</p>'}
         <div class="note">
           <b>怎麼取得最接近真人的韓語發音？</b>
@@ -1676,7 +1742,7 @@
       const o = JSON.parse(txt);
       if (!o || typeof o !== 'object' || typeof o.srs !== 'object') throw new Error('bad');
       S = Object.assign(DEF_STATE(), {
-        vg: S.vg, vn: S.vn, rate: S.rate, nc: S.nc, autoPlay: S.autoPlay, theme: S.theme
+        vg: S.vg, vn: S.vn, rate: S.rate, nc: S.nc, autoPlay: S.autoPlay, theme: S.theme, vsrc: S.vsrc
       }, o);
       if (!LV.includes(S.lv)) S.lv = 'T1';
       for (const l of LV) if (LOADED[l]) migrateGram(l);
@@ -1748,6 +1814,17 @@
 
   document.addEventListener('click', e => {
     if (e.target.closest('#vwHide')) { S.vwh = true; save(); home(); return; }
+    const vsb = e.target.closest('[data-vsrc]');
+    if (vsb) {
+      S.vsrc = vsb.dataset.vsrc;
+      S.vn = '';
+      TTS.slowOnline = false;
+      TTS.lat = [];
+      save();
+      extra();
+      say('안녕하세요. 반갑습니다.');
+      return;
+    }
     const t = e.target.closest('[data-say],[data-setlv],[data-mode],[data-dir],[data-vg],[data-g],[data-startq],[data-qmenu],[data-opt],[data-next],[data-xt],[data-copy],[data-imp],[data-reset]');
     if (!t) return;
     const d = t.dataset;
@@ -1783,7 +1860,7 @@
         return;
       }
       S = Object.assign(DEF_STATE(), {
-        lv: S.lv, dir: S.dir, nc: S.nc, vg: S.vg, vn: S.vn, rate: S.rate, autoPlay: S.autoPlay, theme: S.theme
+        lv: S.lv, dir: S.dir, nc: S.nc, vg: S.vg, vn: S.vn, rate: S.rate, autoPlay: S.autoPlay, theme: S.theme, vsrc: S.vsrc
       });
       save();
       C = null;
@@ -1819,6 +1896,9 @@
       }
     }
   });
+
+  // 第一次點擊時先暖機語音引擎，第一次發音不會延遲
+  ['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, warmTTS, { once: true, capture: true }));
 
   /* ---------- 啟動與 Service Worker ---------- */
   try {
